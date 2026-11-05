@@ -4,7 +4,7 @@ Whole-toe average temperatures for digits 1, 3 and 5 of each foot scan.
 SAM 3 segments every toe in the optical (RGB) image with the text prompt "toe".
 The five toes of the scanned foot are ordered from the big toe outward, and each
 toe is sampled with a band along its long axis (like the phalanx segments in
-main_pipeline), clipped to the eroded toe mask so no pixel off the toe is read.
+hand_pipeline), clipped to the eroded toe mask so no pixel off the toe is read.
 
 Usage:
     python foot_pipeline.py              # all foot scans
@@ -24,7 +24,7 @@ import pandas as pd
 import torch
 from transformers import Sam3Model, Sam3Processor
 
-from main_pipeline import optical_to_thermal, segment_mask
+from hand_pipeline import optical_to_thermal, segment_mask
 
 SAM3_MODEL_ID = "facebook/sam3"
 TOE_PROMPT = "toe"
