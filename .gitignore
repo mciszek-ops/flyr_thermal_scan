@@ -5,6 +5,7 @@ __pycache__/
 # Local data & task files
 raw_thermal_scans/
 digit_phalanx_results/
+toe_results/
 *.zip
 *.task
 
