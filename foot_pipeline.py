@@ -6,6 +6,10 @@ The five toes of the scanned foot are ordered from the big toe outward, and each
 toe is sampled with a band along its long axis (like the phalanx segments in
 hand_pipeline), clipped to the eroded toe mask so no pixel off the toe is read.
 
+Scans with too few toes are retried with the optical image rotated. Scans with
+too many are not: they usually have both feet in frame, and a retry can combine
+toes from both feet into a false match.
+
 Usage:
     python foot_pipeline.py              # all foot scans
     python foot_pipeline.py --limit 50   # first 50 scans only (quick check)
@@ -33,6 +37,12 @@ MASK_THRESHOLD = 0.5
 
 TOE_DIGITS = (1, 3, 5)
 TOES_PER_FOOT = 5
+# Retry order for scans with too few toes: degrees -> (rotate, rotate back)
+RETRY_ROTATIONS = {
+    90: (cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE),
+    180: (cv2.ROTATE_180, cv2.ROTATE_180),
+    270: (cv2.ROTATE_90_COUNTERCLOCKWISE, cv2.ROTATE_90_CLOCKWISE),
+}
 
 # Two masks overlapping by more than this fraction of the smaller one are the
 # same toe segmented twice; the lower-scoring one is dropped.
@@ -167,6 +177,34 @@ def select_foot_toes(masks, footprint):
     return [inside[k] for k in range(len(inside)) if group[k] == best]
 
 
+def find_foot_toes(model, processor, optical_rgb, footprint, rotation=None):
+    """Segment at the given RETRY_ROTATIONS angle. Returns (masks in original orientation, foot toe indices)."""
+    if rotation is None:
+        masks, scores = segment_toes(model, processor, optical_rgb)
+    else:
+        rotate, rotate_back = RETRY_ROTATIONS[rotation]
+        masks, scores = segment_toes(model, processor, cv2.rotate(optical_rgb, rotate))
+        unrotated = [cv2.rotate(m.astype(np.uint8), rotate_back).astype(bool) for m in masks]
+        masks = np.array(unrotated).reshape(-1, *optical_rgb.shape[:2])
+    masks = masks[remove_duplicate_masks(masks, scores)]
+    return masks, select_foot_toes(masks, footprint)
+
+
+def find_foot_toes_with_retry(model, processor, optical_rgb, footprint):
+    """
+    Returns (masks, foot toe indices, rotation in degrees). Too few toes triggers
+    a retry at each rotation until exactly TOES_PER_FOOT are found; if none does,
+    the original orientation's result is kept so the scan is flagged as before.
+    """
+    masks, foot = find_foot_toes(model, processor, optical_rgb, footprint)
+    if len(foot) < TOES_PER_FOOT:
+        for rotation in RETRY_ROTATIONS:
+            retry_masks, retry_foot = find_foot_toes(model, processor, optical_rgb, footprint, rotation)
+            if len(retry_foot) == TOES_PER_FOOT:
+                return retry_masks, retry_foot, rotation
+    return masks, foot, 0
+
+
 def order_toes_from_big_toe(masks):
     """
     Order toe masks digit 1 (big toe) to digit 5. Toes are sorted along the line
@@ -271,7 +309,7 @@ def save_debug_overlay(path, optical_rgb, masks, labels, sampled_points=()):
 def process_scan(model, processor, file_path: str, debug=False):
     """Return a summary row; Status is STATUS_OK only when all three toe temperatures were measured."""
     image_name = Path(file_path).stem
-    row = {"Image_Name": image_name, "Status": None, "Toes_Found": None}
+    row = {"Image_Name": image_name, "Status": None, "Toes_Found": None, "Rotation": None}
 
     try:
         thermogram = flyr.unpack(file_path)
@@ -287,11 +325,8 @@ def process_scan(model, processor, file_path: str, debug=False):
         row["Status"] = "NO OPTICAL/ALIGNMENT DATA"
         return row
 
-    masks, scores = segment_toes(model, processor, optical_rgb)
-    kept = remove_duplicate_masks(masks, scores)
-    masks = masks[kept]
     footprint = thermal_footprint(optical_rgb.shape[:2], raw_celsius.shape, pip)
-    foot = select_foot_toes(masks, footprint)
+    masks, foot, row["Rotation"] = find_foot_toes_with_retry(model, processor, optical_rgb, footprint)
     row["Toes_Found"] = len(foot)
 
     labels = [""] * len(masks)
@@ -384,7 +419,7 @@ def main():
 
     if all_results:
         df = pd.DataFrame(all_results)
-        columns = ["Image_Name", "Status", "Toes_Found"] + TEMP_COLUMNS
+        columns = ["Image_Name", "Status", "Toes_Found", "Rotation"] + TEMP_COLUMNS
         columns += [c for c in df.columns if c not in columns]
         df.reindex(columns=columns).to_csv(SUMMARY_CSV, index=False)
         print(f"\nSaved detailed summary to: {SUMMARY_CSV}\n")
