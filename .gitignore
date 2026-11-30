@@ -6,6 +6,7 @@ __pycache__/
 raw_thermal_scans/
 digit_phalanx_results/
 toe_results/
+sternum_results/
 *.zip
 *.task
 

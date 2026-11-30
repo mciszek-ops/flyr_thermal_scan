@@ -1,5 +1,6 @@
 import os
 import shutil
+import time
 import zipfile
 from pathlib import Path
 import cv2
@@ -230,7 +231,24 @@ def save_failed_image(file_path: str):
     shutil.copy2(file_path, os.path.join(FAILED_IMAGES_DIR, os.path.basename(file_path)))
 
 
+def format_duration(seconds):
+    """Seconds as h:mm:ss."""
+    minutes, secs = divmod(round(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}"
+
+
+def print_run_times(images_seconds, image_count, total_seconds, setup):
+    """Print how long the images took (and per image) and the whole run; `setup` names what else the total includes."""
+    line = f"\nTime processing images:  {format_duration(images_seconds)}"
+    if image_count:
+        line += f" ({images_seconds / image_count:.2f} s per image)"
+    print(line)
+    print(f"Total run time:          {format_duration(total_seconds)} (includes {setup})\n")
+
+
 def main():
+    run_start = time.perf_counter()
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     # Start each run with an empty failed folder so it only reflects this run
     shutil.rmtree(FAILED_IMAGES_DIR, ignore_errors=True)
@@ -244,8 +262,9 @@ def main():
     total_images_found = 0
     successful_detections = 0
     hand_counts = {"Left": [0, 0], "Right": [0, 0]}  # [found, successful]
+    images_start = time.perf_counter()
 
-    # Process scans 
+    # Process scans
     for root, _, files in os.walk(THERMAL_INPUT_DIR):
         for file in files:
             if file.lower().endswith((".jpg", ".jpeg", ".seq", ".tiff", ".flir")):
@@ -267,6 +286,7 @@ def main():
                         save_failed_image(file_path)
                 else:
                     save_failed_image(file_path)
+    images_seconds = time.perf_counter() - images_start
 
     print(f"\nTotal Scans Found:       {total_images_found}")
     print(f"Successful Detections:   {successful_detections}")
@@ -302,7 +322,9 @@ def main():
         df = pd.DataFrame(all_results)
         output_csv = os.path.join(OUTPUT_DIR, "phalanx_temperatures_summary.csv")
         df.to_csv(output_csv, index=False)
-        print(f"\nSaved detailed summary to: {output_csv}\n")
+        print(f"\nSaved detailed summary to: {output_csv}")
+
+    print_run_times(images_seconds, total_images_found, time.perf_counter() - run_start, "unzipping")
 
 if __name__ == "__main__":
     main()

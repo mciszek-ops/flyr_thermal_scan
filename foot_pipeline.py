@@ -18,6 +18,7 @@ Usage:
 import argparse
 import os
 import shutil
+import time
 import zipfile
 from pathlib import Path
 
@@ -28,7 +29,7 @@ import pandas as pd
 import torch
 from transformers import Sam3Model, Sam3Processor
 
-from hand_pipeline import optical_to_thermal, segment_mask
+from hand_pipeline import optical_to_thermal, print_run_times, segment_mask
 
 SAM3_MODEL_ID = "facebook/sam3"
 TOE_PROMPT = "toe"
@@ -378,6 +379,7 @@ def main():
     parser.add_argument("--limit", type=int, help="process only the first N scans")
     parser.add_argument("--debug", action="store_true", help=f"save labelled overlays to {DEBUG_DIR}")
     args = parser.parse_args()
+    run_start = time.perf_counter()
 
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     # Start each run with an empty failed folder so it only reflects this run
@@ -394,6 +396,7 @@ def main():
 
     all_results = []
     foot_counts = {"Left": [0, 0], "Right": [0, 0]}  # [found, successful]
+    images_start = time.perf_counter()
     for file_path in scan_paths:
         side = foot_side(file_path)
         row = process_scan(model, processor, file_path, debug=args.debug)
@@ -404,6 +407,7 @@ def main():
             foot_counts[side][1] += ok
         if not ok:
             save_failed_image(file_path)
+    images_seconds = time.perf_counter() - images_start
 
     successful = sum(ok for _, ok in foot_counts.values())
     print(f"\nTotal Scans Found:       {len(scan_paths)}")
@@ -422,7 +426,10 @@ def main():
         columns = ["Image_Name", "Status", "Toes_Found", "Rotation"] + TEMP_COLUMNS
         columns += [c for c in df.columns if c not in columns]
         df.reindex(columns=columns).to_csv(SUMMARY_CSV, index=False)
-        print(f"\nSaved detailed summary to: {SUMMARY_CSV}\n")
+        print(f"\nSaved detailed summary to: {SUMMARY_CSV}")
+
+    print_run_times(images_seconds, len(scan_paths), time.perf_counter() - run_start,
+                    "unzipping and loading SAM 3")
 
 
 if __name__ == "__main__":
