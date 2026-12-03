@@ -120,6 +120,18 @@ DEBUG_DIR = os.path.join(OUTPUT_DIR, "debug_overlays")
 SUMMARY_CSV = os.path.join(OUTPUT_DIR, "sternum_temperatures_summary.csv")
 
 STATUS_OK = "OK"
+STATUS_NO_IBUTTON = "NO iBUTTON FOUND - REVIEW IMAGE"
+STATUS_NO_SUPERIOR = "SUPERIOR DIRECTION UNKNOWN - REVIEW IMAGE"
+STATUS_OUTSIDE_THERMAL = "SQUARE OUTSIDE THERMAL VIEW - REVIEW IMAGE"
+STATUS_COVERED = "SQUARE MOSTLY COVERED (CABLE/CLOTHING/TAPE) - REVIEW IMAGE"
+# Failed scans are copied into one subfolder of FAILED_IMAGES_DIR per problem
+FAILED_SUBDIRS = {
+    STATUS_NO_IBUTTON: "ibutton_or_tape_not_found",
+    STATUS_OUTSIDE_THERMAL: "square_outside_thermal_image",
+    STATUS_COVERED: "square_mostly_cables_or_clothing",
+    STATUS_NO_SUPERIOR: "superior_direction_unknown",
+}
+OTHER_FAILED_SUBDIR = "other_errors"  # unreadable files, missing optical data, crashes
 IMAGE_DOWN = np.array([0.0, 1.0])
 
 
@@ -566,9 +578,9 @@ def process_scan(sam3, file_path: str, debug=False, scan=None):
         toward, reference_mask, row["Superior_Reference"] = superior_reference(segmenter, head_mask, tape, centre)
 
     if circle is None:
-        row["Status"] = "NO iBUTTON FOUND - REVIEW IMAGE"
+        row["Status"] = STATUS_NO_IBUTTON
     elif toward is None:
-        row["Status"] = "SUPERIOR DIRECTION UNKNOWN - REVIEW IMAGE"
+        row["Status"] = STATUS_NO_SUPERIOR
     else:
         superior = superior_direction(tape, toward)
         corners = superior_square(circle, tape, centre, superior)
@@ -576,7 +588,7 @@ def process_scan(sam3, file_path: str, debug=False, scan=None):
         row["Superior_Angle_Deg"] = round(float(np.degrees(np.arctan2(-superior[1], superior[0]))), 1)
 
         if not square_in_thermal_view(corners, opt_shape, raw_celsius.shape, pip):
-            row["Status"] = "SQUARE OUTSIDE THERMAL VIEW - REVIEW IMAGE"
+            row["Status"] = STATUS_OUTSIDE_THERMAL
         else:
             occluders = occluder_mask(segmenter)
             square = square_optical_mask(corners, opt_shape)
@@ -591,7 +603,7 @@ def process_scan(sam3, file_path: str, debug=False, scan=None):
                 row["Square_Avg_C"] = round(float(np.mean(pixels)), 2)
                 row["Square_Std_C"] = round(float(np.std(pixels)), 2)
             else:
-                row["Status"] = "SQUARE MOSTLY COVERED (CABLE/CLOTHING/TAPE) - REVIEW IMAGE"
+                row["Status"] = STATUS_COVERED
 
     if debug:
         save_debug_overlay(os.path.join(DEBUG_DIR, f"{image_name}.jpg"), optical_rgb, tape, circle,
@@ -600,9 +612,11 @@ def process_scan(sam3, file_path: str, debug=False, scan=None):
     return row
 
 
-def save_failed_image(file_path: str):
-    """Copy a scan that failed processing into FAILED_IMAGES_DIR for manual review."""
-    shutil.copy2(file_path, os.path.join(FAILED_IMAGES_DIR, os.path.basename(file_path)))
+def save_failed_image(file_path: str, status: str):
+    """Copy a scan that failed processing into the FAILED_IMAGES_DIR subfolder for its problem."""
+    folder = os.path.join(FAILED_IMAGES_DIR, FAILED_SUBDIRS.get(status, OTHER_FAILED_SUBDIR))
+    os.makedirs(folder, exist_ok=True)
+    shutil.copy2(file_path, os.path.join(folder, os.path.basename(file_path)))
 
 
 def find_scan_paths():
@@ -650,7 +664,7 @@ def main():
                 print(f"[{row['Image_Name']}] {row['Status']}")
             all_results.append(row)
             if row["Status"] != STATUS_OK:
-                save_failed_image(file_path)
+                save_failed_image(file_path, row["Status"])
     scans_seconds = time.perf_counter() - scans_start
 
     successful = sum(r["Status"] == STATUS_OK for r in all_results)
